@@ -3,16 +3,30 @@
 # Ciencia de datos para negocios                                             #
 # Asignacion 1                                                               #
 # Hecho por: Hugo Araujo Jiménez                                             #
+# 2025                                                                       #
 ##############################################################################
 
 # cargamos las librerias necesarias
 library(tidyverse)
 library(scales)
 library(ggthemes)
-library(plotly)
+library(plotly) # para crear plots dinámicos
+library(rstudioapi) # para obtener la ruta del script en RStudio
+
+if (rstudioapi::isAvailable()) {
+  # si estamos en RStudio, obtenemos la ruta del script y establecemos el working directory
+  script_path <- rstudioapi::getSourceEditorContext()$path
+  
+  if (script_path != "") {
+    # Extraemos el directorio (sin el nombre del archivo)
+    script_dir <- dirname(script_path)
+    # Establecemos el directorio de trabajo a la ubicación del script
+    setwd(script_dir)
+  }
+}
 
 # La ruta del archivo debe ser correcta
-file <- "/home/hugo/Documentos/dev/ciencia_de_datos/asignacion_1/CasoEstudio1.csv"
+file <- "CasoEstudio1.csv"
 
 # definición del data frame
 # se utiliza col_type para especificar el tipo de dato por columna y minimizar errores
@@ -83,7 +97,6 @@ df$`Product Name` <- as.factor(df$`Product Name`)
 ventas_mensuales <- df %>%
   # limpiamos los NAs en la fecha si existen. Con esto limpiamos la data
   filter(!is.na(`Order Date`)) %>% 
-  
   # Creamos el campo de mes
   mutate(Order_Month = floor_date(`Order Date`, "month")) %>%
   
@@ -94,18 +107,21 @@ ventas_mensuales <- df %>%
 
 # vamos a graficar la tendencia
 # el máximo valor de ventas en un mes se usará para formatear la gráfica
-max_ventas = max(ventas_mensuales$Total_Sales) 
+max_ventas <- max(ventas_mensuales$Total_Sales, na.rm = TRUE) 
 
 # ahora creamos el objeto plot:
 p_ventas_mensuales <- ventas_mensuales %>%
-  # La gráfica interactiva tendrá un tooltip con texto:
-  mutate(text = paste("Ventas: ", dollar(Total_Sales), "\nMes: ", format(Order_Month, "%b %Y"), sep = "")) %>%
-  ggplot( aes(x = Order_Month, y = Total_Sales, text = text)) +
-  geom_point(alpha=1*(ventas_mensuales$Total_Sales/max_ventas),
-             colour = "#3333ff",
-             size = 7*ventas_mensuales$Total_Sales/max_ventas) +
-  theme_clean() +
   
+  # La gráfica interactiva tendrá un tooltip con texto:
+  #mutate(text = paste("Ventas: ", dollar(Total_Sales), "\nMes: ", format(Order_Month, "%b %Y"))) %>%
+  ggplot( aes(x = Order_Month, y = Total_Sales)) +
+  # agregamos los puntos
+  geom_point(aes(alpha = 1 * (Total_Sales / max_ventas),
+                 size = 7 * (Total_Sales / max_ventas)),
+             colour = "#3333ff") +
+  # agregamos la linea de tendencia
+  geom_smooth(method="lm",se = FALSE, color = "#aa11ff", linetype = "dashed", linewidth = 0.8) +
+  scale_y_continuous(labels = dollar_format()) + 
   # etiquetas y títulos de la gráfica
   labs(
     title = "Tendencia Mensual de Ventas de Superstore Inc.",
@@ -113,20 +129,27 @@ p_ventas_mensuales <- ventas_mensuales %>%
     x = "Fecha del Pedido (Mes)",
     y = "Ventas Totales ($)"
   ) +
-  # Dibujamos una línea de tendencia
-  geom_smooth(method = "lm", se = FALSE, color = "#aa11ff", linetype = "dashed", linewidth = 0.8) +
-  scale_y_continuous(labels = dollar_format()) + 
+  theme_minimal() +
+  
   theme(
     plot.title = element_text(face = "bold"),
     axis.text.x = element_text(angle = 45, hjust = 1),   
     # eliminar las líneas de la cuadrícula (grid lines)
     panel.grid.major = element_blank(), 
     panel.grid.minor = element_blank(),
-    
     # aseguramos que el fondo del gráfico sea blanco puro
     panel.background = element_rect(fill = "white", color = NA) 
-  )
+  ) +
+  guides(size = "none", alpha = "none")
 
+print(p_ventas_mensuales)
+ggplot2::ggsave(
+  filename = "ventas_mensuales.png",
+  plot = p_ventas_mensuales,
+  width = 10,  # Ancho en pulgadas (ajustable)
+  height = 6,  # Alto en pulgadas (ajustable)
+  dpi = 300    # Resolución en DPI (300 es estándar para calidad)
+)
 # usamos plotly para hacer una gráfica interactiva
 p_ventas_mensuales_interactive <- ggplotly(p_ventas_mensuales, tooltip="text")
 print(p_ventas_mensuales_interactive)
@@ -192,41 +215,98 @@ p_heatmap <- ggplot(seasonal_index_long, aes(x = Month, y = factor(Year), fill =
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
 print(p_heatmap)
+ggplot2::ggsave(
+  filename = "ventas_estacionalidad.png",
+  plot = p_heatmap,
+  width = 10,  # Ancho en pulgadas (ajustable)
+  height = 6,  # Alto en pulgadas (ajustable)
+  dpi = 500    # Resolución en DPI (300 es estándar para calidad)
+)
 ##############################################################################
 #------------- 2. Analisis geográfico ---------------------------------------#
 ##############################################################################
 
 # Vamos a agregar las ventas y contar las órdenes por estado
 # Analizamos el rendimiento basándonos únicamente en el VOLUMEN DE VENTAS, ya que no tenemos costos...
+
 sales_summary <- df %>%
   group_by(State) %>%
   summarise(
     Total_Sales = sum(Sales, na.rm = TRUE),
-    Order_Count = n()
+    Order_Count = n(),
   ) %>%
   ungroup() %>%
-  
-  # Convertimos el nombre del estado a factor para ordenar el eje Y en el gráfico
-  mutate(State = fct_reorder(State, Total_Sales)) 
+  # Calculamos el porcentaje de contribución de cada estado al total general
+  mutate(
+    Total_Percentage = Total_Sales / sum(Total_Sales),
+    # Ordenamos el estado por ventas totales
+    State = fct_reorder(State, Total_Sales)
+  )
+
+# Vamos a determinar las ventas Anuales por estado, para luego identificar estados
+# con operaciones establecidas recientemente.
+
+sales_by_year_state <- df %>%
+  # extraer el año del pedido
+  mutate(Order_Year = year(`Order Date`)) %>%
+  group_by(State, Order_Year) %>%
+  summarise(
+    Annual_Sales = sum(Sales, na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  # Completar los datos faltantes: si un estado no tuvo ventas en un año, 
+  # se rellena con 0. Esto es para identificar estados "recientes"
+  complete(State, Order_Year, fill = list(Annual_Sales = 0)) %>%
+  # Ordenar por estado y año
+  arrange(State, Order_Year)
+
+# Para identificar los estados con el PEOR desempeño, propongo excluir del análisis
+# aquellos que no tengan ventas antes de 2017. En otras palabras, estoy excluyendo
+# estados donde pudiéramos estar operando desde hace poco tiempo, y por lo tanto
+# sería injusto compararlos en volumen de ventas
+
+starting_year <- min(year(df$`Order Date`), na.rm = TRUE)
+exclusion_years <- c(starting_year, starting_year + 1) # excluyo los primeros dos años
+
+# Si un estado tiene ventas cero en 2015 y 2016, asumo que tiene poco tiempo operando
+new_operations_states <- sales_by_year_state %>%
+  filter(Order_Year %in% exclusion_years) %>%
+  group_by(State) %>%
+  # sumamos las ventas de los dos primeros años
+  summarise(Sales_Initial_Years = sum(Annual_Sales, na.rm = TRUE)) %>%
+  ungroup() %>%
+  # Seleccionamos solo aquellos que tuvieron CERO ventas en los dos primeros años
+  filter(Sales_Initial_Years == 0) %>%
+  pull(State) # Extraemos la lista de nombres de estados
+
+# Filtramos el resumen de ventas para incluir SÓLO estados de operación histórica
+historical_sales_summary <- sales_summary %>%
+  # excluimos aquellos estados cuyo nombre esté en la lista 'new_operations_states'
+  filter(!State %in% new_operations_states)
+
+#Identificación de Zonas Problemáticas (Los 3 Estados con Menor Volumen de Ventas históricas)
+# Aplicamos el slice y sort al nuevo dataframe filtrado
+lowest_historical_sales_states <- historical_sales_summary %>%
+  arrange(Total_Sales) %>% # Ordenamos por Ventas Totales ascendente
+  slice(1:3) # Seleccionamos los tres primeros (los de menor volumen)
+
+# Imprimiré esta tabla abajo.
+# Ahora, podemos determinar las ventas históricas considerando a todos los estados, para las gráficas
 
 # Identificación de Zonas Problemáticas (Los 3 Estados con Menor Volumen de Ventas)
 lowest_sales_states <- sales_summary %>%
-arrange(Total_Sales) %>% # Ordenamos por Ventas Totales ascendente
-slice(1:3) # Seleccionamos los tres primeros (los de menor volumen)
+  arrange(Total_Sales) %>% # Ordenamos por Ventas Totales ascendente
+  slice(1:3) # Seleccionamos los tres primeros (los de menor volumen)
 
-# Imprimimos la tabla de los 3 estados con menor volumen de ventas para la respuesta ejecutiva
-print("--- 3 Estados con Menor Volumen de Ventas (Zonas de Bajo Alcance) ---")
-print(lowest_sales_states %>% 
-        select(State, Total_Sales, Order_Count) %>%
-        mutate(Total_Sales = dollar(Total_Sales)))
+# La tabla se imprimirá por consola al final.
 
 #Para visualización, voy a usar los 10 estados con más ventas
-sales_summary <- sales_summary %>% arrange(desc(sales_summary$Total_Sales)) %>%
+worst_states_summary <- sales_summary %>% arrange(desc(sales_summary$Total_Sales)) %>%
   slice_head(n = 10) 
   
 # Mapa de Calor de Ventas (Para identificar Motores vs. Problemas de Alcance)
 
-p_geo_heatmap <- sales_summary  %>%
+p_geo_heatmap <- worst_states_summary  %>%
   mutate(text = paste("Ventas: ", dollar(Total_Sales), "\nEstado: ", State, sep = "")) %>%
   ggplot(aes(x = 1, y = State, text = text, fill = Total_Sales)) +
   
@@ -259,6 +339,14 @@ p_geo_heatmap <- sales_summary  %>%
     plot.title = element_text(face = "bold")
   )
 # usamos plotly para hacer una gráfica interactiva
+print(p_geo_heatmap)
+ggplot2::ggsave(
+  filename = "heatmap_geografico.png",
+  plot = p_geo_heatmap,
+  width = 10,  # Ancho en pulgadas (ajustable)
+  height = 6,  # Alto en pulgadas (ajustable)
+  dpi = 500    # Resolución en DPI (300 es estándar para calidad)
+)
 p_geo_interactivo <- ggplotly(p_geo_heatmap, tooltip="text")
 print(p_geo_interactivo)
 
@@ -308,6 +396,14 @@ p_sales_regions_bar <- sales_summary_region  %>%
   )
 
 # Imprimir el mapa de calor
+print(p_sales_regions_bar)
+ggplot2::ggsave(
+  filename = "heatmap_regiones.png",
+  plot = p_sales_regions_bar,
+  width = 10,  # Ancho en pulgadas (ajustable)
+  height = 6,  # Alto en pulgadas (ajustable)
+  dpi = 500    # Resolución en DPI (300 es estándar para calidad)
+)
 p_sales_region_interactivo <- ggplotly(p_sales_regions_bar, tooltip="text")
 print(p_sales_region_interactivo)
 
@@ -372,6 +468,15 @@ p_category_profit <- category_sales_summary %>%
     panel.grid.major = element_blank(), 
     panel.grid.minor = element_blank()
   )
+# Guardamos la gráfica
+print(p_category_profit)
+ggplot2::ggsave(
+  filename = "Ventas_categoria.png",
+  plot = p_category_profit,
+  width = 10,  # Ancho en pulgadas (ajustable)
+  height = 6,  # Alto en pulgadas (ajustable)
+  dpi = 500    # Resolución en DPI (300 es estándar para calidad)
+)
 
 p_sales_categories_interactive <- ggplotly(p_category_profit, tooltip="text")
 print(p_sales_categories_interactive)
@@ -431,6 +536,17 @@ p_subcategory_profit <- top_bottom_6_subcategories %>%
     plot.title = element_text(face = "bold"),
     axis.text.y = element_text(face = "bold", size = 10)
   )
+
+# guardamos esta otra gráfica
+print(p_subcategory_profit)
+ggplot2::ggsave(
+  filename = "Ventas_subcategoria.png",
+  plot = p_subcategory_profit,
+  width = 10,  # Ancho en pulgadas (ajustable)
+  height = 6,  # Alto en pulgadas (ajustable)
+  dpi = 500    # Resolución en DPI (300 es estándar para calidad)
+)
+
 
 p_subcategory_interactive <- ggplotly(p_subcategory_profit, tooltip="text")
 print(p_subcategory_interactive)
@@ -502,6 +618,16 @@ p_volume_vs_value <- subcategory_sum %>%
   
   theme_minimal() +
   theme(plot.title = element_text(face = "bold"))
+
+# guardamos la gráfica
+print(p_volume_vs_value)
+ggplot2::ggsave(
+  filename = "dispersion_subcategoria.png",
+  plot = p_volume_vs_value,
+  width = 10,  # Ancho en pulgadas (ajustable)
+  height = 6,  # Alto en pulgadas (ajustable)
+  dpi = 500    # Resolución en DPI (300 es estándar para calidad)
+)
 p_sub_volume_interactive <- ggplotly(p_volume_vs_value, tooltip="text")
 print(p_sub_volume_interactive)
 
@@ -577,6 +703,16 @@ p_segment<- segment_summary %>%
     # asegurar que el fondo del gráfico sea blanco puro
     panel.background = element_rect(fill = "white", color = NA) 
   )
+
+print(p_segment)
+ggplot2::ggsave(
+  filename = "segmentos_clientes.png",
+  plot = p_segment,
+  width = 10,  # Ancho en pulgadas (ajustable)
+  height = 6,  # Alto en pulgadas (ajustable)
+  dpi = 500    # Resolución en DPI (300 es estándar para calidad)
+)
+
 p_segment_interactive <- ggplotly(p_segment, tooltip="text")
 print(p_segment_interactive)
 
@@ -644,3 +780,90 @@ htmlwidgets::saveWidget(
   selfcontained = TRUE
 )
 
+#------------------------------------------------------------------
+# 
+##############################################################################
+#------------------- Comentarios Finales :D ---------------------------------#
+##############################################################################
+
+#--- Imprimimos la distribución porcentual promedio de ventas por mes
+# quiero los mejores y los peores meses
+
+df <- df %>% 
+  filter(!is.na(`Order Date`)) %>% 
+  mutate(`Order Date` = as.Date(`Order Date`))
+
+
+# Calculamos las Ventas Mensuales Promedio (a través de los años)
+monthly_avg_sales <- df %>%
+  # Extraemos el nombre del mes (ej: 'diciembre')
+  mutate(Month_Name = factor(
+    month(`Order Date`, label = TRUE, abbr = FALSE, locale = "es"),
+    # Definimos el orden de los meses para el cálculo
+    levels = c("enero", "febrero", "marzo", "abril", "mayo", "junio", 
+               "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"))) %>%
+  
+  # Agrupamos solo por el mes (combinando todos los años)
+  group_by(Month_Name) %>%
+  summarise(
+    Total_Sales_Sum = sum(Sales, na.rm = TRUE),
+    Total_Months = n_distinct(floor_date(`Order Date`, "month"))
+  ) %>%
+  ungroup() %>%
+  
+  # Calculamos el promedio de ventas por mes
+  mutate(
+    Avg_Monthly_Sales = Total_Sales_Sum / Total_Months,
+    # Calculamos el porcentaje que representa este mes del total de ventas promedio anual
+    Total_Avg_Sales = sum(Avg_Monthly_Sales, na.rm = TRUE)
+  ) %>%
+  mutate(
+    Avg_Monthly_Percentage = Avg_Monthly_Sales / Total_Avg_Sales
+  ) %>%
+  
+  # Ordenamos para identificar el top 3
+  arrange(desc(Avg_Monthly_Sales))
+
+
+# Exportamos los 3 Mejores Meses
+top_3_months_data <- monthly_avg_sales %>%
+  head(3) %>%
+  select(Month_Name, Avg_Monthly_Sales, Avg_Monthly_Percentage)
+
+print("--- TOP 3 Meses de con las mejores ventas en promedio ---")
+print(top_3_months_data %>% 
+        mutate(
+          Avg_Monthly_Sales = dollar(Avg_Monthly_Sales),
+          Avg_Monthly_Percentage = percent(Avg_Monthly_Percentage, accuracy = 0.01)
+        ))
+total_meses <- sum(top_3_months_data$Avg_Monthly_Percentage)
+print(paste("En estos meses ocurre un ", total_meses*100,"% del total de ventas"))
+
+# Exportamos los 3 peores Meses
+bottom_3_months_data <- monthly_avg_sales %>%
+  tail(3) %>%
+  select(Month_Name, Avg_Monthly_Sales, Avg_Monthly_Percentage)
+
+bottom_3_months_data <- bottom_3_months_data[rev(seq_len(nrow(bottom_3_months_data))), ]
+print("--- TOP 3 Meses de con las peores ventas en promedio ---")
+print(bottom_3_months_data %>% 
+        mutate(
+          Avg_Monthly_Sales = dollar(Avg_Monthly_Sales),
+          Avg_Monthly_Percentage = percent(Avg_Monthly_Percentage, accuracy = 0.1)
+        ))
+
+#-------------------------------------------------------------------------------
+# Imprimimos la tabla de los 3 estados con menor volumen de ventas considernado
+# únicamente estados que llevan al menos 4 años operando. # Estos son los de peor desempeño
+print("--- 3 Estados con Menor Volumen de Ventas históricas (Zonas de Bajo Alcance) ---")
+print(lowest_historical_sales_states %>% 
+        mutate(Total_Sales = dollar(Total_Sales),percent(Total_Percentage, accuracy = 0.0001)))
+
+total_estados <- sum(lowest_historical_sales_states$Total_Percentage)
+print(paste("Estos estados representan un ", total_estados*100,"% del total de ventas"))
+
+# Imprimimos la tabla de los 3 estados con menor volumen de ventas considerando
+# estados con inicio de operaciones reciente
+print("--- 3 Estados con Menor Volumen de Ventas (Zonas de Bajo Alcance) ---")
+print(lowest_sales_states %>% 
+        mutate(Total_Sales = dollar(Total_Sales),percent(Total_Percentage, accuracy = 0.0001)))
